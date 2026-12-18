@@ -3,6 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <!-- Datenschutz: Die Seite darf keinerlei Netzwerkverbindungen aufbauen.
+       Eigene Freitexte bleiben ausschließlich im localStorage dieses Browsers. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'" />
+  <meta name="referrer" content="no-referrer" />
+  <link rel="icon" href="data:," />
   <title>🏥 Praxisbingo</title>
   <style>
     :root {
@@ -336,6 +341,26 @@
     #role-badge.mfa  { background: #1565c0; color: white; }
     #role-badge.arzt { background: #3a9e8d; color: white; }
 
+    /* SOURCE TOGGLE (Zufall / Eigene Texte) */
+    .source-btn.active { background: #6a4c93; color: white; box-shadow: 0 1px 4px rgba(0,0,0,0.2); }
+    .role-toggle.disabled { opacity: 0.4; pointer-events: none; }
+    .btn-clear { background: var(--bg); color: var(--danger); border: 1px solid var(--border); }
+    .btn-clear[hidden] { display: none; }
+
+    .privacy-hint {
+      text-align: center;
+      background: #f3eefa;
+      border: 1px solid #d6c8ec;
+      color: #4a3470;
+      padding: 8px 16px;
+      font-size: 0.82rem;
+      display: none;
+    }
+    .privacy-hint.visible { display: block; }
+
+    .cell.empty { color: #9aa5b1; font-style: italic; font-weight: 500; }
+    .cell textarea::placeholder { color: #9aa5b1; font-style: italic; font-weight: 500; }
+
     /* RESPONSIVE ADJUSTMENTS */
     @media (max-width: 400px) {
       .controls { padding: 10px 8px; gap: 6px; }
@@ -353,7 +378,11 @@
 </header>
 
 <div class="controls">
-  <div class="role-toggle">
+  <div class="mode-toggle" title="Felder zufällig aus dem Pool oder mit eigenem Freitext füllen">
+    <button class="mode-btn source-btn active" onclick="setSource('random')" id="btn-src-random">🎲 Zufall</button>
+    <button class="mode-btn source-btn" onclick="setSource('custom')" id="btn-src-custom">📝 Eigene Texte</button>
+  </div>
+  <div class="role-toggle" id="role-toggle">
     <button class="role-btn active-mfa" onclick="setRole('mfa')" id="btn-mfa">👩‍⚕️ MFA</button>
     <button class="role-btn" onclick="setRole('arzt')" id="btn-arzt">🩺 Arzt</button>
   </div>
@@ -361,12 +390,17 @@
     <button class="mode-btn active" onclick="setMode(5)" id="btn-5x5">5×5</button>
     <button class="mode-btn" onclick="setMode(4)" id="btn-4x4">4×4</button>
   </div>
-  <button class="btn btn-new" onclick="newGame()">🔀 Neu mischen</button>
+  <button class="btn btn-new" id="new-btn" onclick="newGame()">🔀 Neu mischen</button>
   <button class="btn btn-edit" id="edit-btn" onclick="toggleEdit()">✏️ Bearbeiten</button>
+  <button class="btn btn-clear" id="clear-btn" onclick="clearCustom()" hidden>🗑️ Alle leeren</button>
 </div>
 
 <div class="edit-hint" id="edit-hint">
   ✏️ Bearbeitungsmodus aktiv – tippe auf ein Feld um den Text zu ändern. Klicke erneut auf "Bearbeiten" zum Beenden.
+</div>
+
+<div class="privacy-hint" id="privacy-hint">
+  🔒 Eigene Texte werden ausschließlich lokal in diesem Browser gespeichert und nie übertragen – sie sind auf keinem anderen Gerät sichtbar.
 </div>
 
 <main>
@@ -449,25 +483,139 @@ const POOL = [
 let state = {
   mode: 5,
   role: 'mfa',
+  source: 'random',   // 'random' = Pool, 'custom' = eigene Freitexte
   cells: [],
   editMode: false,
   bingoLines: []
 };
 
 const STORAGE_KEY = 'praxisbingo_custom_texts';
+// Eigene Freitexte: NUR localStorage dieses Browsers, keine Übertragung.
+const FREITEXT_KEY = 'praxisbingo_freitext_v1';
+const SOURCE_KEY   = 'praxisbingo_source';
 
 // =============================================
 // INIT
 // =============================================
 function init() {
+  try {
+    if (localStorage.getItem(SOURCE_KEY) === 'custom') state.source = 'custom';
+  } catch(e) {}
   updateRoleUI();
-  newGame();
+  updateSourceUI();
+  if (state.source === 'custom') loadCustomBoard();
+  else newGame();
+}
+
+// =============================================
+// FREITEXT (lokal gespeichert)
+// =============================================
+function loadFreitext() {
+  try {
+    const data = JSON.parse(localStorage.getItem(FREITEXT_KEY) || '{}');
+    return (data && typeof data === 'object') ? data : {};
+  } catch(e) { return {}; }
+}
+
+function saveFreitext() {
+  if (state.source !== 'custom') return;
+  if (state.cells.length !== state.mode * state.mode) return; // nie ein unvollständiges Board speichern
+  const data = loadFreitext();
+  data[state.mode] = {
+    texts:  state.cells.map(c => c.isFree ? '' : c.text),
+    marked: state.cells.map(c => !!c.marked)
+  };
+  try { localStorage.setItem(FREITEXT_KEY, JSON.stringify(data)); } catch(e) {}
+}
+
+function setSource(source) {
+  if (state.source === source) return;
+  state.source = source;
+  try { localStorage.setItem(SOURCE_KEY, source); } catch(e) {}
+  updateSourceUI();
+  if (source === 'custom') {
+    loadCustomBoard();
+  } else {
+    newGame();
+  }
+}
+
+function updateSourceUI() {
+  const custom = state.source === 'custom';
+  document.getElementById('btn-src-random').classList.toggle('active', !custom);
+  document.getElementById('btn-src-custom').classList.toggle('active', custom);
+  document.getElementById('role-toggle').classList.toggle('disabled', custom);
+  document.getElementById('clear-btn').hidden = !custom;
+  document.getElementById('privacy-hint').classList.toggle('visible', custom);
+  document.getElementById('new-btn').textContent = custom ? '🔀 Felder mischen' : '🔀 Neu mischen';
+  document.getElementById('header-sub').innerHTML = custom
+    ? '📝 <strong>Eigene Texte</strong> – Felder selbst beschriften · Wer zuerst eine Reihe voll hat, ruft BINGO! 🎉'
+    : roleSubtitle();
+}
+
+// Baut das Board aus den gespeicherten eigenen Texten auf (Markierungen bleiben erhalten)
+function loadCustomBoard() {
+  const size = state.mode;
+  const total = size * size;
+  const centerIdx = size === 5 ? 12 : -1;
+  const saved = loadFreitext()[size] || {};
+  const texts  = Array.isArray(saved.texts)  ? saved.texts  : [];
+  const marked = Array.isArray(saved.marked) ? saved.marked : [];
+
+  state.cells = [];
+  for (let i = 0; i < total; i++) {
+    const isFree = (i === centerIdx);
+    state.cells.push({
+      idx: i,
+      text: isFree ? '⭐ FREI ⭐' : String(texts[i] || ''),
+      marked: isFree || !!marked[i],
+      isFree: isFree
+    });
+  }
+
+  // Noch gar nichts eingetragen? Direkt in den Bearbeitungsmodus.
+  state.editMode = state.cells.every(c => c.isFree || !c.text);
+  updateEditUI();
+  checkBingo(false);
+  renderBoard();
+}
+
+// Mischt die eigenen Texte auf neue Positionen und setzt Markierungen zurück
+function shuffleCustomBoard() {
+  const free = state.cells.filter(c => c.isFree);
+  const texts = state.cells.filter(c => !c.isFree).map(c => c.text);
+  for (let i = texts.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [texts[i], texts[j]] = [texts[j], texts[i]];
+  }
+  let t = 0;
+  state.cells.forEach(c => {
+    if (c.isFree) return;
+    c.text = texts[t++];
+    c.marked = false;
+  });
+  state.bingoLines = [];
+  state.editMode = false;
+  updateEditUI();
+  document.getElementById('bingo-banner').classList.remove('visible');
+  saveFreitext();
+  renderBoard();
+}
+
+function clearCustom() {
+  if (!confirm(`Alle eigenen Texte des ${state.mode}×${state.mode}-Boards in diesem Browser löschen?`)) return;
+  const data = loadFreitext();
+  delete data[state.mode];
+  try { localStorage.setItem(FREITEXT_KEY, JSON.stringify(data)); } catch(e) {}
+  document.getElementById('bingo-banner').classList.remove('visible');
+  loadCustomBoard();
 }
 
 function setMode(size) {
   state.mode = size;
   document.getElementById('btn-5x5').classList.toggle('active', size === 5);
   document.getElementById('btn-4x4').classList.toggle('active', size === 4);
+  if (state.source === 'custom') { loadCustomBoard(); return; }
   newGame();
 }
 
@@ -477,22 +625,26 @@ function setRole(role) {
   newGame();
 }
 
+function roleSubtitle() {
+  return state.role === 'mfa'
+    ? '👩‍⚕️ <strong>MFA-Version</strong> – Anmeldung · Büro · Labor · Wer zuerst eine Reihe voll hat, ruft BINGO! 🎉'
+    : '🩺 <strong>Arzt-Version</strong> – Sprechzimmer · Hausbesuche · Wer zuerst eine Reihe voll hat, ruft BINGO! 🎉';
+}
+
 function updateRoleUI() {
   const mfaBtn  = document.getElementById('btn-mfa');
   const arztBtn = document.getElementById('btn-arzt');
-  const sub     = document.getElementById('header-sub');
 
   mfaBtn.className  = 'role-btn' + (state.role === 'mfa'  ? ' active-mfa'  : '');
   arztBtn.className = 'role-btn' + (state.role === 'arzt' ? ' active-arzt' : '');
 
-  if (state.role === 'mfa') {
-    sub.innerHTML = '👩‍⚕️ <strong>MFA-Version</strong> – Anmeldung · Büro · Labor · Wer zuerst eine Reihe voll hat, ruft BINGO! 🎉';
-  } else {
-    sub.innerHTML = '🩺 <strong>Arzt-Version</strong> – Sprechzimmer · Hausbesuche · Wer zuerst eine Reihe voll hat, ruft BINGO! 🎉';
+  if (state.source !== 'custom') {
+    document.getElementById('header-sub').innerHTML = roleSubtitle();
   }
 }
 
 function newGame() {
+  if (state.source === 'custom') { shuffleCustomBoard(); return; }
   const size = state.mode;
   const totalCells = size * size;
   const centerIdx = size === 5 ? 12 : -1;
@@ -553,12 +705,21 @@ function renderBoard() {
     if (state.editMode && !cell.isFree) {
       const ta = document.createElement('textarea');
       ta.value = cell.text;
+      ta.maxLength = 120;
       ta.setAttribute('aria-label', `Feld ${i+1}`);
+      if (state.source === 'custom') {
+        ta.placeholder = `Feld ${i+1}: eigener Text…`;
+        ta.spellcheck = false; // keine Cloud-Rechtschreibprüfung (z.B. erweiterte Prüfung im Browser)
+        ta.autocomplete = 'off';
+        ta.addEventListener('input', (e) => updateCellText(i, e.target.value));
+      }
       ta.addEventListener('change', (e) => updateCellText(i, e.target.value));
       ta.addEventListener('blur', (e) => updateCellText(i, e.target.value));
       div.appendChild(ta);
     } else {
-      div.textContent = cell.text;
+      const empty = state.source === 'custom' && !cell.isFree && !cell.text;
+      if (empty) div.classList.add('empty');
+      div.textContent = empty ? '– leer –' : cell.text;
       if (!cell.isFree) {
         div.addEventListener('click', () => toggleCell(i));
       }
@@ -574,10 +735,17 @@ function toggleCell(idx) {
 
   state.cells[idx].marked = !state.cells[idx].marked;
   checkBingo();
+  saveFreitext();
   renderBoard();
 }
 
 function updateCellText(idx, newText) {
+  if (state.source === 'custom') {
+    // Eigene Texte: dürfen auch geleert werden; nur lokal speichern
+    state.cells[idx].text = newText.trim();
+    saveFreitext();
+    return;
+  }
   const trimmed = newText.trim();
   if (!trimmed) return;
   state.cells[idx].text = trimmed;
@@ -592,7 +760,7 @@ function updateCellText(idx, newText) {
 // =============================================
 // BINGO DETECTION
 // =============================================
-function checkBingo() {
+function checkBingo(celebrate = true) {
   const size = state.mode;
   const cells = state.cells;
   const lines = [];
@@ -623,7 +791,8 @@ function checkBingo() {
   state.bingoLines = lines;
 
   if (lines.length > 0) {
-    showBingo();
+    if (celebrate) showBingo();
+    else document.getElementById('bingo-banner').classList.add('visible');
   } else {
     document.getElementById('bingo-banner').classList.remove('visible');
   }
